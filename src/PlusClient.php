@@ -17,6 +17,7 @@ use LegitHealth\MedicalDevicePlus\Auth\TokenCache;
 use LegitHealth\MedicalDevicePlus\Crypto\DpopProof;
 use LegitHealth\MedicalDevicePlus\Exception\AuthorizationException;
 use LegitHealth\MedicalDevicePlus\Exception\RequestException;
+use LegitHealth\MedicalDevicePlus\Response\DeviceReleaseResponse;
 use LegitHealth\MedicalDevicePlus\Response\DiagnosisSupportResponse;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpClient\HttpClient;
@@ -27,6 +28,8 @@ use UnexpectedValueException;
 final class PlusClient
 {
     private const DIAGNOSIS_SUPPORT = '/v1.0/clinical/diagnosis-support';
+    private const DEVICE_LABEL = '/v1.0/device/label';
+    private const DEVICE_RELEASE = '/v1.0/device/release';
     private const REPORT_ID_HEADER = 'legithp-report-id';
 
     private readonly string $baseUrl;
@@ -69,7 +72,7 @@ final class PlusClient
      */
     public function diagnosisSupport(DiagnosisSupportArguments $arguments, ?RequestOptions $options = null): DiagnosisSupportResponse
     {
-        [$json, $headers] = $this->post(self::DIAGNOSIS_SUPPORT, $arguments, $options);
+        [$json, $headers] = $this->send('POST', self::DIAGNOSIS_SUPPORT, $arguments, $options);
 
         try {
             return DiagnosisSupportResponse::fromJson($json, $headers[self::REPORT_ID_HEADER][0] ?? null);
@@ -79,12 +82,48 @@ final class PlusClient
     }
 
     /**
-     * Sends a POST with a new DPoP proof for every attempt. Retries once with a new token when
+     * The label of the medical device, as Plus publishes it (camelCase JSON): device name, category, description,
+     * version, release date, manufacturer, UDI, alternate identifiers (GMDN, EMDN), regulatory clearances, claims,
+     * precautions, contact e-mail, instructions URL and standards. It is published once per device version and never
+     * changes afterwards, so it can be cached until the version changes. Needs the `device:read` scope.
+     *
+     * The label is returned as Plus gives it, every field included, because a client that shows it must show it whole.
+     *
+     * @return array<mixed>
+     *
+     * @throws RequestException       when Plus answers with an error or cannot be reached
+     * @throws AuthorizationException when no access token can be obtained
+     */
+    public function deviceLabel(?RequestOptions $options = null): array
+    {
+        return $this->send('GET', self::DEVICE_LABEL, null, $options)[0];
+    }
+
+    /**
+     * The release of the medical device that answers: its name, version and environment. Needs the `device:read`
+     * scope.
+     *
+     * @throws RequestException       when Plus answers with an error or cannot be reached
+     * @throws AuthorizationException when no access token can be obtained
+     */
+    public function deviceRelease(?RequestOptions $options = null): DeviceReleaseResponse
+    {
+        $json = $this->send('GET', self::DEVICE_RELEASE, null, $options)[0];
+
+        try {
+            return DeviceReleaseResponse::fromJson($json);
+        } catch (UnexpectedValueException $exception) {
+            throw new RequestException($exception->getMessage(), 200, $json, previous: $exception);
+        }
+    }
+
+    /**
+     * Sends a request with a new DPoP proof for every attempt. Retries once with a new token when
      * the token is rejected, and once with the server nonce when Plus asks for one.
      *
      * @return array{0: array<mixed>, 1: array<string, list<string>>}
      */
-    private function post(string $path, JsonSerializable $payload, ?RequestOptions $options): array
+    private function send(string $method, string $path, ?JsonSerializable $payload, ?RequestOptions $options): array
     {
         $url = $this->baseUrl . $path;
         $nonce = null;
@@ -93,11 +132,11 @@ final class PlusClient
 
         while (true) {
             $token = $this->tokens->get();
-            $proof = DpopProof::create($token->dpopKey, 'POST', $url, $this->clock->now()->getTimestamp(), $token->value, $nonce);
+            $proof = DpopProof::create($token->dpopKey, $method, $url, $this->clock->now()->getTimestamp(), $token->value, $nonce);
 
             try {
-                $response = $this->httpClient->request('POST', $url, [
-                    'json' => $payload,
+                $response = $this->httpClient->request($method, $url, [
+                    ...($payload === null ? [] : ['json' => $payload]),
                     'headers' => [
                         'Accept' => 'application/json',
                         'Authorization' => 'DPoP ' . $token->value,

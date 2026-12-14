@@ -48,6 +48,15 @@ $response->imageAnalyses[0]->technicalSummary->isAssessable;
 
 The client gets and caches the access token by itself: you never handle tokens or DPoP proofs.
 
+### Device label and release
+
+```php
+$label = $plus->deviceLabel();     // array: the label as Plus publishes it, every field included
+$release = $plus->deviceRelease(); // DeviceReleaseResponse: name, version, environment
+```
+
+`deviceLabel()` reads `GET /v1.0/device/label` and returns its JSON whole (camelCase: `deviceName`, `version`, `manufacturer`, `udi`, `regulatoryClearances`, `claims`, `precautions`, `standards` and the rest), because a client that shows the label must show all of it. The label is published once per device version and never changes afterwards, so it can be cached until the version changes. `deviceRelease()` reads `GET /v1.0/device/release`. Both need the `device:read` scope, which Plus grants by default with `organization:*`.
+
 ### Token cache
 
 Tokens last 300 seconds and there is no refresh token. The client asks for a new one when less than 30 seconds are left. Each token is bound to a DPoP key, so the cache stores both together.
