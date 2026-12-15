@@ -230,6 +230,70 @@ final class PlusClientTest extends TestCase
         new DiagnosisSupportArguments([]);
     }
 
+    public function testReadsTheDeviceLabelWithAGetAndADpopProof(): void
+    {
+        $label = [
+            'deviceName' => 'Legit.Health Plus',
+            'version' => '1.2.0.2',
+            'manufacturer' => ['name' => 'AI Labs Group S.L.', 'countryCode' => 'ES'],
+            'udi' => '(01)08437025550005(8012)1.2.0.2',
+            'regulatoryClearances' => [['regulation' => 'EU 2017/745', 'riskClass' => 'IIb', 'notifiedBody' => 'BSI (NB 2797)', 'authorizationId' => null]],
+            'standards' => [],
+        ];
+        $this->plusResponses = [Fixtures::json($label)];
+
+        self::assertSame($label, $this->client()->deviceLabel());
+
+        $call = $this->plusCalls()[0];
+        self::assertSame('GET', $call['method']);
+        self::assertSame(Fixtures::BASE_URL . '/v1.0/device/label', $call['url']);
+        self::assertArrayNotHasKey('body', array_filter($call['options'], static fn (mixed $value): bool => $value !== '' && $value !== null));
+        self::assertSame('DPoP access-token-1', self::header($call['options'], 'authorization'));
+        $proof = JwtInspector::decode(self::header($call['options'], 'dpop'));
+        self::assertSame('GET', $proof['claims']['htm']);
+        self::assertSame(Fixtures::BASE_URL . '/v1.0/device/label', $proof['claims']['htu']);
+    }
+
+    public function testReadsTheDeviceRelease(): void
+    {
+        $this->plusResponses = [Fixtures::json(['name' => 'Legit.Health Plus', 'version' => '1.2.0.2', 'environment' => 'staging'])];
+
+        $release = $this->client()->deviceRelease();
+
+        self::assertSame('Legit.Health Plus', $release->name);
+        self::assertSame('1.2.0.2', $release->version);
+        self::assertSame('staging', $release->environment);
+        self::assertSame(Fixtures::BASE_URL . '/v1.0/device/release', $this->plusCalls()[0]['url']);
+    }
+
+    public function testReportsAReleaseThatIsNotTheExpectedJson(): void
+    {
+        $this->plusResponses = [Fixtures::json(['name' => 'Legit.Health Plus'])];
+
+        try {
+            $this->client()->deviceRelease();
+            self::fail('expected a RequestException');
+        } catch (RequestException $exception) {
+            self::assertSame(200, $exception->statusCode);
+        }
+    }
+
+    public function testReportsAnInsufficientScopeOnTheLabel(): void
+    {
+        $this->plusResponses = [new MockResponse('', [
+            'http_code' => 403,
+            'response_headers' => ['www-authenticate' => 'DPoP error="insufficient_scope"'],
+        ])];
+
+        try {
+            $this->client()->deviceLabel();
+            self::fail('expected a RequestException');
+        } catch (RequestException $exception) {
+            self::assertSame(403, $exception->statusCode);
+            self::assertSame('insufficient_scope', $exception->error);
+        }
+    }
+
     private function client(?\LegitHealth\MedicalDevicePlus\Auth\TokenCache $cache = null): PlusClient
     {
         $http = new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
