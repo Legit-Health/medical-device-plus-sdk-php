@@ -51,9 +51,10 @@ final readonly class DiagnosisSupportResponse
     }
 
     /**
-     * Risk metrics of the whole study, including the referral probabilities.
+     * Risk metrics of the whole study, including the referral probabilities. Only device 1.2.1.0 sends them: with device
+     * 0.0.0.0 and later this is null and the referral is in `studyAggregate->patientManagement`.
      */
-    public function riskMetrics(): RiskMetrics
+    public function riskMetrics(): ?RiskMetrics
     {
         return $this->studyAggregate->riskMetrics;
     }

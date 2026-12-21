@@ -98,4 +98,85 @@ final class Fixtures
             ],
         ];
     }
+
+    /**
+     * A report of device 0.0.0.0 (md-legit-health-plus rc24 and later), which sends `patientManagement` in place of
+     * `riskMetrics`. Values are those of a real answer of Plus staging on 2026-12-21; the second image is the case
+     * where nothing needs referral.
+     *
+     * @return array<string, mixed>
+     */
+    public static function patientManagementReport(): array
+    {
+        $hypotheses = [
+            [
+                'identifier' => 'Severe inflammatory acne',
+                'concepts' => [['name' => 'Severe inflammatory acne', 'code' => 'ED80.4', 'terminologySystem' => 'icd-11']],
+                'probability' => 52.470797300338745,
+                'explanation' => null,
+            ],
+            [
+                'identifier' => 'Acne',
+                'concepts' => [['name' => 'Acne, unspecified', 'code' => 'ED80.Z', 'terminologySystem' => 'icd-11']],
+                'probability' => 9.295172244310379,
+                'explanation' => null,
+            ],
+        ];
+        $patientManagement = [
+            'condition' => [
+                'probability' => 99.93994825636037,
+                'categories' => [
+                    'infectious' => ['probability' => 5.769263586262241],
+                    'inflammatory' => ['probability' => 6.315136284683831],
+                    'neoplasm' => [
+                        'probability' => 6.819243292557076,
+                        'categories' => [
+                            'malignant' => [
+                                'probability' => 2.328201965428889,
+                                'categories' => [
+                                    'melanoma' => ['probability' => 0.1927079923916608],
+                                    'otherMalignant' => ['probability' => 2.135493973037228],
+                                ],
+                            ],
+                            'preMalignant' => ['probability' => 1.3457007880788296],
+                            'benign' => ['probability' => 3.145340539049357],
+                        ],
+                    ],
+                    'autoimmune' => ['probability' => 2.133075860911049],
+                    'vascular' => ['probability' => 2.7469469932839274],
+                    'genodermatoses' => ['probability' => 2.978987991809845],
+                    'other' => ['probability' => 73.17730110662524],
+                ],
+            ],
+            'referral' => ['urgencyDays' => 13.1, 'isRecommended' => true],
+        ];
+        $findings = ['hypotheses' => $hypotheses, 'patientManagement' => $patientManagement, 'entropy' => 53.424209312836666];
+
+        $noReferral = $patientManagement;
+        $noReferral['condition']['probability'] = 100;
+        $noReferral['referral'] = ['urgencyDays' => null, 'isRecommended' => false];
+
+        $technicalSummary = [
+            'isAssessable' => true,
+            'imageQuality' => ['score' => 5.890304105460392, 'interpretation' => 'acceptable', 'qualityIssues' => null, 'notesForReacquisition' => null],
+            'imageDomain' => ['category' => 'dermatological', 'confidence' => 100],
+            'imageModality' => ['category' => 'clinical', 'confidence' => 99.99999779691736],
+        ];
+        $sourceImage = ['identifier' => 'ff955549-b2d6-47ce-8d7a-a6ab9ab875ea', 'data' => 'aW1hZ2U=', 'colorModel' => 'rgb', 'fileFormat' => 'jpeg'];
+
+        return [
+            'identifier' => 'd774b860-62ff-42f6-9926-359fa185555e',
+            'issuedAt' => '2026-12-21T13:47:00.995637Z',
+            'analysisDuration' => 'PT0.359946S',
+            'studyAggregate' => ['findings' => $findings],
+            'imageAnalyses' => [
+                ['sourceImage' => $sourceImage, 'technicalSummary' => $technicalSummary, 'findings' => $findings],
+                [
+                    'sourceImage' => $sourceImage,
+                    'technicalSummary' => $technicalSummary,
+                    'findings' => ['patientManagement' => $noReferral] + $findings,
+                ],
+            ],
+        ];
+    }
 }
