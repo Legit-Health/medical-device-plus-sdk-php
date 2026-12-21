@@ -49,8 +49,18 @@ final class DiagnosisSupportIntegrationTest extends TestCase
         self::assertNotNull($response->reportId, 'Plus must return the Legithp-Report-Id header');
         self::assertNotEmpty($response->studyAggregate->hypotheses);
         self::assertCount(1, $response->imageAnalyses);
+        // Device 1.2.1.0 sends riskMetrics, device 0.0.0.0 and later send patientManagement.
         $risk = $response->riskMetrics();
-        foreach ([$risk->referralProbability, $risk->urgentReferralProbability, $risk->highPriorityReferralProbability] as $probability) {
+        $management = $response->studyAggregate->patientManagement;
+        self::assertTrue($risk !== null || $management !== null, 'Plus must send riskMetrics or patientManagement');
+        $probabilities = $risk === null ? [] : [$risk->referralProbability, $risk->urgentReferralProbability, $risk->highPriorityReferralProbability];
+        if ($management !== null) {
+            $probabilities[] = $management->condition->probability;
+            if ($management->referral->urgencyDays === null) {
+                self::assertFalse($management->referral->isRecommended);
+            }
+        }
+        foreach ($probabilities as $probability) {
             self::assertGreaterThanOrEqual(0, $probability);
             self::assertLessThanOrEqual(100, $probability);
         }

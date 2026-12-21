@@ -66,7 +66,34 @@ final class PlusClientTest extends TestCase
         ], json_decode($call['options']['body'], true));
 
         self::assertSame('report-123', $response->reportId);
-        self::assertSame(12.0, $response->riskMetrics()->referralProbability);
+        self::assertSame(12.0, $response->riskMetrics()?->referralProbability);
+    }
+
+    public function testReadsThePatientManagementOfDevice0000(): void
+    {
+        $this->plusResponses = [Fixtures::json(Fixtures::patientManagementReport())];
+
+        $response = $this->client()->diagnosisSupport(self::arguments());
+
+        self::assertNull($response->riskMetrics());
+        self::assertSame(13.1, $response->studyAggregate->patientManagement?->referral->urgencyDays);
+        self::assertTrue($response->studyAggregate->patientManagement->referral->isRecommended);
+    }
+
+    public function testReportsAnAnswerWithoutRiskMetricsNorPatientManagement(): void
+    {
+        $report = Fixtures::patientManagementReport();
+        unset($report['studyAggregate']['findings']['patientManagement']);
+        $this->plusResponses = [Fixtures::json($report)];
+
+        try {
+            $this->client()->diagnosisSupport(self::arguments());
+            self::fail('expected a RequestException');
+        } catch (RequestException $exception) {
+            self::assertSame(200, $exception->statusCode);
+            self::assertStringContainsString('"riskMetrics" or "patientManagement" should be an object', $exception->getMessage());
+            self::assertInstanceOf(\UnexpectedValueException::class, $exception->getPrevious());
+        }
     }
 
     public function testEveryRequestHasANewProofAndReusesTheToken(): void

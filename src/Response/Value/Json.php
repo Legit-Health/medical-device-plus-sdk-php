@@ -53,6 +53,14 @@ final class Json
     /**
      * @param array<mixed> $json
      */
+    public static function optionalFloat(array $json, string $key): ?float
+    {
+        return ($json[$key] ?? null) === null ? null : self::float($json, $key);
+    }
+
+    /**
+     * @param array<mixed> $json
+     */
     public static function bool(array $json, string $key): bool
     {
         $value = $json[$key] ?? null;
@@ -111,7 +119,7 @@ final class Json
         return ($json[$key] ?? null) === null ? [] : self::list($json, $key);
     }
 
-    private static function unexpected(string $key, string $expected): UnexpectedValueException
+    public static function unexpected(string $key, string $expected): UnexpectedValueException
     {
         return new UnexpectedValueException(sprintf('Unexpected response from Legit.Health Plus: "%s" should be %s', $key, $expected));
     }

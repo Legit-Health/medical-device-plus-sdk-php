@@ -31,12 +31,15 @@ final class DiagnosisSupportResponseTest extends TestCase
         self::assertSame(23.4, $findings->entropy);
 
         $risk = $response->riskMetrics();
+        self::assertNotNull($risk);
         self::assertSame(97.5, $risk->anyConditionProbability);
         self::assertSame(1.2, $risk->malignantConditionProbability);
         self::assertSame(0.8, $risk->pigmentedConditionProbability);
         self::assertSame(12.0, $risk->referralProbability);
         self::assertSame(2.5, $risk->urgentReferralProbability);
         self::assertSame(9.5, $risk->highPriorityReferralProbability);
+        self::assertNull($findings->patientManagement);
+        self::assertNull($response->imageAnalyses[0]->findings->patientManagement);
 
         self::assertCount(2, $response->imageAnalyses);
         $first = $response->imageAnalyses[0]->technicalSummary;
@@ -57,6 +60,95 @@ final class DiagnosisSupportResponseTest extends TestCase
 
         $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('"riskMetrics"');
+        DiagnosisSupportResponse::fromJson($report);
+    }
+
+    public function testParsesThePatientManagementOfDevice0000(): void
+    {
+        $response = DiagnosisSupportResponse::fromJson(Fixtures::patientManagementReport());
+
+        $study = $response->studyAggregate;
+        self::assertNull($study->riskMetrics);
+        self::assertNull($response->riskMetrics());
+        self::assertSame('Severe inflammatory acne', $study->topHypothesis()?->identifier);
+        self::assertSame(53.424209312836666, $study->entropy);
+
+        $management = $study->patientManagement;
+        self::assertNotNull($management);
+        self::assertSame(13.1, $management->referral->urgencyDays);
+        self::assertTrue($management->referral->isRecommended);
+        self::assertSame(99.93994825636037, $management->condition->probability);
+        self::assertSame(
+            ['infectious', 'inflammatory', 'neoplasm', 'autoimmune', 'vascular', 'genodermatoses', 'other'],
+            array_keys($management->condition->categories),
+        );
+        self::assertSame(73.17730110662524, $management->condition->categories['other']->probability);
+        self::assertSame([], $management->condition->categories['other']->categories);
+        self::assertSame(['malignant', 'preMalignant', 'benign'], array_keys($management->condition->categories['neoplasm']->categories));
+
+        self::assertCount(2, $response->imageAnalyses);
+        $first = $response->imageAnalyses[0]->findings;
+        self::assertNull($first->riskMetrics);
+        self::assertSame(13.1, $first->patientManagement?->referral->urgencyDays);
+        self::assertSame(2.328201965428889, $first->patientManagement->condition->category('neoplasm', 'malignant')?->probability);
+        self::assertSame([], $response->imageAnalyses[0]->technicalSummary->imageQuality->qualityIssues);
+        self::assertSame(100.0, $response->imageAnalyses[0]->technicalSummary->imageDomain->confidence);
+    }
+
+    public function testReadsAReferralThatIsNotNeeded(): void
+    {
+        $response = DiagnosisSupportResponse::fromJson(Fixtures::patientManagementReport());
+
+        $referral = $response->imageAnalyses[1]->findings->patientManagement?->referral;
+        self::assertNotNull($referral);
+        self::assertNull($referral->urgencyDays);
+        self::assertFalse($referral->isRecommended);
+        self::assertSame(100.0, $response->imageAnalyses[1]->findings->patientManagement?->condition->probability);
+        self::assertSame(13.1, $response->studyAggregate->patientManagement?->referral->urgencyDays);
+    }
+
+    public function testReachesADescendantOfTheConditionTreeByPath(): void
+    {
+        $condition = DiagnosisSupportResponse::fromJson(Fixtures::patientManagementReport())->studyAggregate->patientManagement?->condition;
+        self::assertNotNull($condition);
+
+        self::assertSame($condition, $condition->category());
+        self::assertSame(6.819243292557076, $condition->category('neoplasm')?->probability);
+        self::assertSame(0.1927079923916608, $condition->category('neoplasm', 'malignant', 'melanoma')?->probability);
+        self::assertSame(2.135493973037228, $condition->category('neoplasm', 'malignant', 'otherMalignant')?->probability);
+        self::assertSame([], $condition->category('neoplasm', 'malignant', 'melanoma')->categories);
+        self::assertNull($condition->category('neoplasm', 'malignant', 'melanoma', 'nodular'));
+        self::assertNull($condition->category('malignant'));
+        self::assertNull($condition->category('neoplasm', 'other_malignant'));
+    }
+
+    public function testReadsBothBlocksWhenTheDeviceSendsBoth(): void
+    {
+        $report = Fixtures::report();
+        $report['studyAggregate']['findings']['patientManagement'] = Fixtures::patientManagementReport()['studyAggregate']['findings']['patientManagement'];
+
+        $study = DiagnosisSupportResponse::fromJson($report)->studyAggregate;
+        self::assertSame(12.0, $study->riskMetrics?->referralProbability);
+        self::assertSame(13.1, $study->patientManagement?->referral->urgencyDays);
+    }
+
+    public function testFailsWhenNeitherRiskMetricsNorPatientManagementIsSent(): void
+    {
+        $report = Fixtures::patientManagementReport();
+        unset($report['imageAnalyses'][1]['findings']['patientManagement']);
+
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('Unexpected response from Legit.Health Plus: "riskMetrics" or "patientManagement" should be an object');
+        DiagnosisSupportResponse::fromJson($report);
+    }
+
+    public function testFailsWhenPatientManagementIsIncomplete(): void
+    {
+        $report = Fixtures::patientManagementReport();
+        unset($report['studyAggregate']['findings']['patientManagement']['referral']['isRecommended']);
+
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('"isRecommended" should be a boolean');
         DiagnosisSupportResponse::fromJson($report);
     }
 

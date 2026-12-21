@@ -40,11 +40,23 @@ $response = $client->diagnosisSupport(new DiagnosisSupportArguments([
 
 $response->reportId;                                       // Legithp-Report-Id header, store it
 $response->studyAggregate->topHypothesis()?->identifier;   // e.g. "psoriasis"
-$response->riskMetrics()->referralProbability;             // 0-100
-$response->riskMetrics()->urgentReferralProbability;       // 0-100, referral in 0-48 h
-$response->riskMetrics()->highPriorityReferralProbability; // 0-100, referral in 7-15 days
 $response->imageAnalyses[0]->technicalSummary->isAssessable;
+
+// Device 0.0.0.0 and later (staging): patientManagement
+$management = $response->studyAggregate->patientManagement; // null with device 1.2.1.0
+$management?->referral->urgencyDays;                         // days, e.g. 13.1; null when nothing needs referral
+$management?->referral->isRecommended;                       // bool, false when urgencyDays is null
+$management?->condition->probability;                        // 0-100, any dermatological condition
+$management?->condition->category('neoplasm', 'malignant')?->probability;             // 0-100
+$management?->condition->category('neoplasm', 'malignant', 'melanoma')?->probability; // 0-100
+
+// Device 1.2.1.0 (production): riskMetrics
+$response->riskMetrics()?->referralProbability;             // 0-100; null with device 0.0.0.0 and later
+$response->riskMetrics()?->urgentReferralProbability;       // 0-100, referral in 0-48 h
+$response->riskMetrics()?->highPriorityReferralProbability; // 0-100, referral in 7-15 days
 ```
+
+Each `findings` block (`studyAggregate` and every `imageAnalyses[]->findings`) carries `riskMetrics` or `patientManagement`, depending on the device version that answers (see [Risk metrics and patient management](#risk-metrics-and-patient-management)). Both properties are nullable; the SDK throws `RequestException` when an answer has neither.
 
 The client gets and caches the access token by itself: you never handle tokens or DPoP proofs.
 
@@ -127,9 +139,36 @@ Request, 1 to 5 images of the same lesion. `fileFormat` is `jpeg`, `jpg` or `png
 Response, a `CanonicalDiagnosisReport`:
 
 - `identifier`, `issuedAt` and `analysisDuration` (ISO 8601 duration).
-- `studyAggregate.findings`: the result of all images together, with `hypotheses` (ranked conditions, each with `identifier` and `probability`), `riskMetrics` and `entropy`.
+- `studyAggregate.findings`: the result of all images together, with `hypotheses` (ranked conditions, each with `identifier` and `probability`), `riskMetrics` or `patientManagement` (depending on the device version, see below) and `entropy`.
 - `imageAnalyses[]`: the same per image, plus a `technicalSummary` (quality, domain, modality, `isAssessable`).
-- The **referral** is in `riskMetrics`: `referralProbability`, `urgentReferralProbability` (0-48 h) and `highPriorityReferralProbability` (7-15 days), next to `anyConditionProbability`, `malignantConditionProbability` and `pigmentedConditionProbability`. All probabilities go from 0 to 100.
+
+#### Risk metrics and patient management
+
+The **referral** is in a different block depending on the device version:
+
+| Device version | Where | Block | SDK |
+|---|---|---|---|
+| 1.2.1.0 | Production | `riskMetrics` | `DifferentialDiagnosis::$riskMetrics` (`RiskMetrics`), `$patientManagement` is null |
+| 0.0.0.0 (md-legit-health-plus rc24 and later) | Staging | `patientManagement` | `DifferentialDiagnosis::$patientManagement` (`PatientManagement`), `$riskMetrics` is null |
+
+`riskMetrics` (1.2.1.0): `referralProbability`, `urgentReferralProbability` (0-48 h) and `highPriorityReferralProbability` (7-15 days), next to `anyConditionProbability`, `malignantConditionProbability` and `pigmentedConditionProbability`. All probabilities go from 0 to 100.
+
+`patientManagement` (0.0.0.0 and later):
+
+```json
+"patientManagement": {
+  "condition": {"probability": 99.94, "categories": {
+    "infectious": {"probability": 5.77}, "inflammatory": {"probability": 6.32},
+    "neoplasm": {"probability": 6.82, "categories": {
+      "malignant": {"probability": 2.33, "categories": {"melanoma": {"probability": 0.19}, "otherMalignant": {"probability": 2.14}}},
+      "preMalignant": {"probability": 1.35}, "benign": {"probability": 3.15}}},
+    "autoimmune": {"probability": 2.13}, "vascular": {"probability": 2.75}, "genodermatoses": {"probability": 2.98}, "other": {"probability": 73.18}}},
+  "referral": {"urgencyDays": 13.1, "isRecommended": true}
+}
+```
+
+- `condition` is a tree of `ProbabilityNode`: each node has a `probability` (0-100) and, when it has children, `categories` keyed exactly as the device sends them. A parent equals the sum of its children. `condition.probability` is 100 minus the probability of `Non-specific finding`. `ProbabilityNode::category('neoplasm', 'malignant')` reaches a descendant and returns null when a key does not exist. `neoplasm > malignant` is the malignancy-prioritisation gauge; a low value does not rule out malignancy. The values support prioritisation and are not a diagnosis.
+- `referral` is a `Referral`: `urgencyDays` is the referral urgency of the case in days, to one decimal. It orders cases by how soon they need referral, lowest first, and is not a deadline. It is null when every condition with a target referral time has a probability of zero. `isRecommended` is true when `urgencyDays` is at or below the validated referral operating point, and false otherwise, including when `urgencyDays` is null.
 
 The response carries the `Legithp-Report-Id` header. **Store it with the company or organisation that made the request**: Plus audit logs name the client `app-backend`, not the company, and this id is what links them.
 
